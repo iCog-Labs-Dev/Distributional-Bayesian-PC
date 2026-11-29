@@ -142,6 +142,12 @@ class UpdateConfig:
     training_mc_samples: int = 1
     output_loss_weight: float = 1.0
 
+    # Final-week E2: evidence-accumulation term added to the hidden log-variance data
+    # gradient. Default 0.0 is an exact no-op (preserves every existing result
+    # bit-for-bit); behind a flag per the ground rule.
+    hidden_evidence_weight: float = 0.0
+    hidden_evidence_noise_variant: str = "residual"
+
     def __post_init__(self) -> None:
         if self.steps < 1:
             raise ValueError(f"steps must be >= 1, got {self.steps}")
@@ -166,6 +172,12 @@ class UpdateConfig:
         if self.training_mc_samples < 1:
             raise ValueError("training_mc_samples must be >= 1")
         _require_finite("output_loss_weight", self.output_loss_weight, positive=True)
+        _require_finite("hidden_evidence_weight", self.hidden_evidence_weight)
+        if self.hidden_evidence_noise_variant not in ("residual", "residual_plus_latent"):
+            raise ValueError(
+                "hidden_evidence_noise_variant must be 'residual' or "
+                f"'residual_plus_latent', got {self.hidden_evidence_noise_variant!r}"
+            )
 
 
 @dataclass(frozen=True)

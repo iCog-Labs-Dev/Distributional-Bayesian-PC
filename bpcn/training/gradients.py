@@ -66,6 +66,8 @@ def compute_layer_gradients(
     prior_scale: float,
     weight_kl_scale: float,
     mean_kl_scale: float | None = None,
+    evidence_weight: float = 0.0,
+    evidence_noise_variant: str = "residual",
 ) -> LayerGradientTerms:
     """Compute the ascent direction for the negative Gaussian inclusion-KL."""
     predictive = moment_forward(layer, input_mean, input_variance)
@@ -99,6 +101,28 @@ def compute_layer_gradients(
             0.5 * variance_residual * inverse_variance_squared,
             input_second_moment,
         )
+    )
+
+    # Final-week E2: evidence-accumulation term, g_ell_ij = -evidence_weight *
+    # data_scale * 0.5 * sigma2_ij * sum_b H_bj / noise_bi. evidence_weight defaults to
+    # 0.0, making this an exact no-op (0.0 * finite = 0.0, added to the term above
+    # changes nothing) -- preserves every existing result bit-for-bit when unused.
+    if evidence_noise_variant == "residual":
+        evidence_noise = layer.residual_variance
+    elif evidence_noise_variant == "residual_plus_latent":
+        evidence_noise = layer.residual_variance + target_variance
+    else:
+        raise ValueError(
+            "evidence_noise_variant must be 'residual' or 'residual_plus_latent', "
+            f"got {evidence_noise_variant!r}"
+        )
+    inverse_evidence_noise = jnp.broadcast_to(1.0 / evidence_noise, target_mean.shape)
+    log_variance_data_gradient = log_variance_data_gradient + (
+        -evidence_weight
+        * data_scale
+        * 0.5
+        * weight_variance
+        * jnp.einsum("bi,bj->ij", inverse_evidence_noise, input_second_moment)
     )
 
     prior_variance = layer.prior_std**2
