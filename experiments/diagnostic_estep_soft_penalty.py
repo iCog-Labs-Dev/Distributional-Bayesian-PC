@@ -17,9 +17,66 @@ from bpcn.utils.safe_math import clamp_latent_log_variance, clamp_weight_log_var
 BETAS = (0.0, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0)
 REFERENCE_VARIANCE = 0.01
 STABILITY_THRESHOLD = 0.05
+_BISECTION_ITERATIONS = 200
+_BISECTION_LO, _BISECTION_HI = 1e-6, 10.0
 
 
-def make_estep(beta):
+def _closed_form_m_star(v, m_p, v_p, y, v0_out, output_loss_weight):
+    
+    precision_transition = 1.0 / v_p
+    precision_output = output_loss_weight / (v + v0_out)
+    return (m_p * precision_transition + y * precision_output) / (precision_transition + precision_output)
+
+
+def _closed_form_dF_dv(v, m_p, v_p, y, v_y, v0_out, output_loss_weight, beta, v0):
+    m = _closed_form_m_star(v, m_p, v_p, y, v0_out, output_loss_weight)
+    d_transition = 0.5 * (-1.0 / v + 1.0 / v_p)
+    predictive_var = v + v0_out
+    d_output = output_loss_weight * 0.5 * (1.0 / predictive_var - (v_y + (y - m) ** 2) / predictive_var ** 2)
+    d_penalty = beta * (1.0 / v0 - 1.0 / v)
+    return d_transition + d_output + d_penalty
+
+
+def _closed_form_fixed_point(network, inputs, targets, config, beta, v0=REFERENCE_VARIANCE):
+    """). Bypasses gradient descent entirely."""
+    predictive = moment_forward(network.layers[0], inputs, jnp.zeros_like(inputs))
+    m_p, v_p = predictive.mean, predictive.variance
+    y, v_y = targets.mean, targets.variance
+    v0_out = network.layers[-1].residual_variance
+    output_loss_weight = config.update.output_loss_weight
+
+    lo0 = jnp.full_like(m_p, _BISECTION_LO)
+    hi0 = jnp.full_like(m_p, _BISECTION_HI)
+    f_lo0 = _closed_form_dF_dv(lo0, m_p, v_p, y, v_y, v0_out, output_loss_weight, beta, v0)
+
+    def body(_, carry):
+        lo, hi, f_lo = carry
+        mid = 0.5 * (lo + hi)
+        f_mid = _closed_form_dF_dv(mid, m_p, v_p, y, v_y, v0_out, output_loss_weight, beta, v0)
+        go_right = jnp.sign(f_mid) == jnp.sign(f_lo)
+        lo = jnp.where(go_right, mid, lo)
+        f_lo = jnp.where(go_right, f_mid, f_lo)
+        hi = jnp.where(go_right, hi, mid)
+        return lo, hi, f_lo
+
+    # jax.lax.fori_loop compiles to a single loop construct, not _BISECTION_ITERATIONS
+    # unrolled copies -- the plain-Python-loop version blew up XLA's compile time/memory
+    # (one jit_batch_step compile reached ~8.9GB working set) when embedded inside
+    # n_scaling's @jax.jit-decorated training step; this is the same class of problem as
+    # the much earlier T_z>=100 unrolled-scan incident, just via a different loop.
+    lo, hi, _ = jax.lax.fori_loop(0, _BISECTION_ITERATIONS, body, (lo0, hi0, f_lo0))
+    v_star = 0.5 * (lo + hi)
+    m_star = _closed_form_m_star(v_star, m_p, v_p, y, v0_out, output_loss_weight)
+    return LatentState(means=(m_star,), variances=(v_star,))
+
+
+def make_estep(beta, closed_form=False, v0=REFERENCE_VARIANCE):
+    if closed_form:
+        def infer_closed_form(network, inputs, targets, config, key):
+            return jax.lax.stop_gradient(
+                _closed_form_fixed_point(network, inputs, targets, config, beta, v0=v0)
+            )
+        return infer_closed_form
     def infer(network, inputs, targets, config, key):
         network = jax.lax.stop_gradient(network)
         cfg = config.inference
@@ -36,7 +93,7 @@ def make_estep(beta):
             )
             if beta == 0.0:
                 return base
-            log_ratio = logvar - jnp.log(REFERENCE_VARIANCE)
+            log_ratio = logvar - jnp.log(v0)
             penalty = (jnp.exp(log_ratio) - log_ratio - 1.0).sum(axis=-1).mean()
             return base + beta * penalty
 

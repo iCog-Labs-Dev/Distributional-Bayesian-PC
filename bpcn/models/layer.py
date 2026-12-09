@@ -48,9 +48,9 @@ def initialize_layer(
 
     mean = jax.random.normal(key, (output_dim, input_dim)) * scale
     log_variance = clamp_weight_log_variance(
-        jnp.full((output_dim, input_dim), float(initial_log_variance))
+        jnp.full((output_dim, input_dim), float(initial_log_variance), dtype=mean.dtype)
     )
-    residual = jnp.full((output_dim,), float(residual_variance))
+    residual = jnp.full((output_dim,), float(residual_variance), dtype=mean.dtype)
     return Layer(
         mean=mean,
         log_variance=log_variance,
