@@ -211,6 +211,8 @@ def m_step(
             prior_scale=prior_scale,
             weight_kl_scale=update.hidden_weight_kl_scale,
             mean_kl_scale=update.hidden_mean_kl_scale,
+            evidence_weight=update.hidden_evidence_weight,
+            evidence_noise_variant=update.hidden_evidence_noise_variant,
         )
         result = apply_layer_update(
             network.layers[layer_index],
