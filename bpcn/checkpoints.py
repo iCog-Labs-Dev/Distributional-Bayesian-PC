@@ -101,7 +101,7 @@ def _validate_network(network: Network, config: BPCNConfig) -> None:
             raise ValueError(
                 f"layer {index} residual variance does not match ModelConfig"
             )
-        if layer.prior_std != expected_priors[index]:
+        if not math.isclose(layer.prior_std, expected_priors[index], rel_tol=1e-6):
             raise ValueError(f"layer {index} prior_std does not match ModelConfig")
 
 

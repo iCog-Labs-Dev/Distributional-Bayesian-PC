@@ -9,18 +9,21 @@ from bpcn.data.types import Batch, DatasetSplit
 
 
 _MNIST_CACHE = {}
+_OPENML_NAME_BY_DATASET = {"mnist": "mnist_784", "fashion_mnist": "Fashion-MNIST"}
 
 
-def _load_mnist_raw() -> Tuple[np.ndarray, np.ndarray]:
-    if "inputs" not in _MNIST_CACHE:
+def _load_mnist_raw(dataset: str = "mnist") -> Tuple[np.ndarray, np.ndarray]:
+    if dataset not in _MNIST_CACHE:
         from sklearn.datasets import fetch_openml
 
-        dataset = fetch_openml(
-            "mnist_784", version=1, as_frame=False, parser="auto"
+        dataset_result = fetch_openml(
+            _OPENML_NAME_BY_DATASET[dataset], version=1, as_frame=False, parser="auto"
         )
-        _MNIST_CACHE["inputs"] = dataset.data.astype(np.float32) / 255.0
-        _MNIST_CACHE["labels"] = dataset.target.astype(np.int64)
-    return _MNIST_CACHE["inputs"], _MNIST_CACHE["labels"]
+        _MNIST_CACHE[dataset] = (
+            dataset_result.data.astype(np.float32) / 255.0,
+            dataset_result.target.astype(np.int64),
+        )
+    return _MNIST_CACHE[dataset]
 
 
 def load_mnist_split(
@@ -30,15 +33,18 @@ def load_mnist_split(
     seed: int = 0,
     train_size: int = 60_000,
     test_size: int = 10_000,
+    dataset: str = "mnist",
 ) -> DatasetSplit:
-    """Load the existing class-filtered OpenML MNIST split semantics."""
+    """Load the existing class-filtered OpenML MNIST (or, with dataset="fashion_mnist",
+    Fashion-MNIST) split semantics -- both datasets share the same (70000, 784) OpenML shape and
+    60000/10000 train/test convention, so this generalises by name lookup only."""
     classes = tuple(classes)
     if not classes or len(set(classes)) != len(classes):
         raise ValueError("classes must be a non-empty tuple of unique labels")
     if train_size < 1 or test_size < 1:
         raise ValueError("train_size and test_size must be >= 1")
 
-    inputs, labels = _load_mnist_raw()
+    inputs, labels = _load_mnist_raw(dataset)
     if train:
         inputs, labels = inputs[:train_size], labels[:train_size]
     else:
