@@ -142,11 +142,11 @@ class UpdateConfig:
     training_mc_samples: int = 1
     output_loss_weight: float = 1.0
 
-    # Final-week E2: evidence-accumulation term added to the hidden log-variance data
-    # gradient. Default 0.0 is an exact no-op (preserves every existing result
-    # bit-for-bit); behind a flag per the ground rule.
+   
     hidden_evidence_weight: float = 0.0
     hidden_evidence_noise_variant: str = "residual"
+
+    hidden_precision_ledger: bool = False
 
     def __post_init__(self) -> None:
         if self.steps < 1:
